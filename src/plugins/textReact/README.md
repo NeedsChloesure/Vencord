@@ -7,7 +7,7 @@ React to a message with text instead of adding regional indicator emojis one by 
 - **Hold a modifier and click the Add Reaction button** in a message's hover toolbar. Instead of the emoji picker, the text reaction dialog opens.
 - Or right click a message → **React with Text**.
 
-Type what you want to say, check the preview and hit **Add Reactions**. Every letter is turned into its regional indicator emoji, so `hi there` becomes `🇭🇮 ⬜ 🇹🇭🇪🇷🇪`. Punctuation gets its emoji too: `Why?!` becomes `🇼🇭🇾 ⁉️`, `Why!!` becomes `🇼🇭🇾 ‼️` and `Why??` becomes `🇼🇭🇾 ❓ ❔`.
+Type what you want to say, check the preview and hit **Add Reactions** — or just press Enter. Every letter is turned into its regional indicator emoji, so `hi there` becomes `🇭🇮 ⬜ 🇹🇭🇪🇷🇪`. Punctuation gets its emoji too: `Why?!` becomes `🇼🇭🇾 ⁉️`, `Why!!` becomes `🇼🇭🇾 ‼️` and `Why??` becomes `🇼🇭🇾 ❓ ❔`.
 
 Symbols that exist as an emoji are mapped as well, so `+1` becomes ➕ 1️⃣ and `$5` becomes 💲 5️⃣. A symbol always uses that one emoji, so like letters it only appears once per message.
 

@@ -165,6 +165,12 @@ function TextReactModal({ message, modalProps }: { message: ReactionTarget; moda
     const reactions = getReactions(text);
     const willAdd = reactions.slice(0, MAX_REACTIONS);
 
+    function submit() {
+        if (!reactions.length) return;
+        reactWithText(message, text);
+        modalProps.onClose();
+    }
+
     return (
         <Modal
             {...modalProps}
@@ -173,10 +179,7 @@ function TextReactModal({ message, modalProps }: { message: ReactionTarget; moda
                 text: "Add Reactions",
                 variant: "primary",
                 disabled: !reactions.length,
-                onClick() {
-                    reactWithText(message, text);
-                    modalProps.onClose();
-                }
+                onClick: submit
             }]}
         >
             <Paragraph>
@@ -191,6 +194,13 @@ function TextReactModal({ message, modalProps }: { message: ReactionTarget; moda
                     type="text"
                     value={text}
                     onChange={e => setText(e.currentTarget.value)}
+                    onKeyDown={e => {
+                        // Enter submits, but not while an IME is still composing
+                        if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+
+                        e.preventDefault();
+                        submit();
+                    }}
                     placeholder="Type the text to react with"
                     aria-label="Text to react with"
                     spellCheck={false}
