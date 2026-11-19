@@ -13,6 +13,7 @@ branch and is not intended for upstream.
   `npx tsc --noEmit`, `npx eslint <paths>`, `npx stylelint "src/plugins/<name>/*.css"`.
   If pnpm is not installed, the build can be run directly with
   `node --require=./scripts/suppressExperimentalWarnings.js scripts/build/build.mjs --standalone`.
+  `pnpm test:ts` typechecks only; `pnpm lint` lints only.
 - **Plugins are auto-discovered** from `src/plugins/<name>/`. There is no registry to update; a
   directory with an `index.tsx` whose default export is `definePlugin({...})` is enough. The same
   goes for `src/userplugins/` (gitignored).
