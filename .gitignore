@@ -26,3 +26,5 @@ discord-bundle/
 
 ExtensionCache/
 /settings
+
+.env
