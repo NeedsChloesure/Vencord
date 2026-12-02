@@ -16,7 +16,9 @@ re-rendering, and no modal is needed.
 
 Video attachments work too. The client demuxes the clip, keeps only its audio track and posts that
 to the Worker as a small WAV, so nothing has to be re-encoded server side. That limits a clip to the
-Worker's `MAX_AUDIO_BYTES` (24 MiB by default, roughly 13 minutes of audio).
+Worker's `MAX_AUDIO_BYTES` (24 MiB by default, roughly 13 minutes of audio). The plugin reads that
+value from the Worker's `GET /` response, so raising `MAX_AUDIO_BYTES` and redeploying is enough to
+transcribe longer videos; there is nothing to keep in sync by hand.
 
 The transcription itself runs in a small, standalone Cloudflare Worker that lives in
 [`whisper-worker/`](../../../whisper-worker) at the root of this repository. It does not use
@@ -44,7 +46,7 @@ any of the Vencord services in this repo.
   track itself and posts the WAV to the Worker's raw bytes route. Chromium already demuxes every
   container Discord serves and the decode resamples to Whisper's 16 kHz, so no ffmpeg.wasm (and no
   extra dependency) is involved. The WAV is 32 KB per second, so a long video hits the Worker's
-  `MAX_AUDIO_BYTES` limit.
+  `MAX_AUDIO_BYTES` limit, which the plugin asks the Worker for before uploading.
 - The Worker only downloads from Discord CDN hosts by default. Change `ALLOWED_HOSTS` if you want to
   transcribe audio hosted elsewhere.
 - On Discord Desktop the renderer needs the Worker host in its CSP. `native.ts` already allows

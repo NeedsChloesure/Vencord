@@ -149,16 +149,26 @@ function getTranscribableAttachment(message: Message, includeRegularAudio: boole
 }
 
 const WHISPER_SAMPLE_RATE = 16000;
-// 16 bit mono PCM at 16 kHz is 32 KB per second, so this caps a video at roughly 13 minutes.
-const MAX_VIDEO_AUDIO_BYTES = 24 * 1024 * 1024;
+// Only a fallback: the Worker reports its real MAX_AUDIO_BYTES on GET /, which is what the client uses.
+const DEFAULT_MAX_AUDIO_BYTES = 24 * 1024 * 1024;
 
 function writeAscii(view: DataView, offset: number, text: string) {
     for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
 }
 
+async function getMaxAudioBytes(workerUrl: string, apiKey: string): Promise<number> {
+    try {
+        const res = await fetch(workerUrl, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+        const data = await res.json() as { maxAudioBytes?: number; } | null;
+        return data?.maxAudioBytes || DEFAULT_MAX_AUDIO_BYTES;
+    } catch {
+        return DEFAULT_MAX_AUDIO_BYTES;
+    }
+}
+
 // Chromium already demuxes every container Discord serves, so decoding the file as audio is enough:
 // no ffmpeg.wasm, and the OfflineAudioContext resamples to the 16 kHz Whisper wants.
-async function extractAudioFromVideo(source: string): Promise<Blob> {
+async function extractAudioFromVideo(source: string, maxBytes: number): Promise<Blob> {
     const res = await fetch(source);
     if (!res.ok) throw new Error(`Failed to download the video (HTTP ${res.status}).`);
 
@@ -197,8 +207,9 @@ async function extractAudioFromVideo(source: string): Promise<Blob> {
     }
 
     const blob = new Blob([bytes], { type: "audio/wav" });
-    if (blob.size > MAX_VIDEO_AUDIO_BYTES) {
-        throw new Error(`The video's audio track is ${(blob.size / 1024 / 1024).toFixed(1)} MB, more than the Worker's default limit of ${MAX_VIDEO_AUDIO_BYTES / 1024 / 1024} MB. Raise MAX_AUDIO_BYTES on the Worker to transcribe longer videos.`);
+    if (blob.size > maxBytes) {
+        const limitMb = +(maxBytes / 1024 / 1024).toFixed(1);
+        throw new Error(`The video's audio track is ${(blob.size / 1024 / 1024).toFixed(1)} MB, more than the Worker's limit of ${limitMb} MB. Raise MAX_AUDIO_BYTES on the Worker to transcribe longer videos.`);
     }
 
     return blob;
@@ -228,14 +239,17 @@ async function transcribe(messageId: string, { attachment, video }: Transcribabl
 
     try {
         // The Worker only takes audio, so a video's track is demuxed and decoded here first.
-        const res = video
+        let audio: Blob | undefined;
+        if (video) audio = await extractAudioFromVideo(source, await getMaxAudioBytes(workerUrl, apiKey));
+
+        const res = audio
             ? await fetch(`${workerUrl}?${new URLSearchParams({
                 task,
                 ...(language ? { language } : {})
             })}`, {
                 method: "POST",
                 headers: { "Content-Type": "audio/wav", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-                body: await extractAudioFromVideo(source)
+                body: audio
             })
             : await fetch(workerUrl, {
                 method: "POST",

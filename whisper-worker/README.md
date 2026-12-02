@@ -38,7 +38,7 @@ npx wrangler dev
 | `AUTH_TOKEN`      | no       | unset (auth disabled)            | Shared secret; clients must send it as a Bearer token.    |
 | `KAGI_SESSION`    | no       | unset (`POST /translate` is off) | Kagi account session token, used to proxy text translation. |
 | `ALLOWED_HOSTS`   | no       | Discord CDN hosts                | Comma separated allowlist of hosts audio may be fetched from. |
-| `MAX_AUDIO_BYTES` | no       | `25165824` (24 MiB)              | Largest accepted audio payload.                           |
+| `MAX_AUDIO_BYTES` | no       | `25165824` (24 MiB)              | Largest accepted audio payload. Reported on `GET /`.     |
 
 `AUTH_TOKEN` and `KAGI_SESSION` are secrets (`wrangler secret put`); the other two can be plain
 `vars` in `wrangler.jsonc`.
@@ -52,7 +52,9 @@ Tokens expire eventually; if translations start failing with HTTP 401, put a fre
 
 ## API
 
-`GET /` returns a small health/usage payload.
+`GET /` returns a small health/usage payload. It includes `maxAudioBytes`, so a client can pick its
+upload cap from the Worker's configuration; the VoiceTranscriber plugin does exactly that. `GET /`
+does not require `AUTH_TOKEN`.
 
 `POST /` accepts either:
 

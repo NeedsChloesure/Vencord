@@ -200,8 +200,12 @@ async function handleTranslate(request: Request, env: Env): Promise<Response> {
     });
 }
 
+function maxAudioBytes(env: Env): number {
+    return Number(env.MAX_AUDIO_BYTES) || DEFAULT_MAX_AUDIO_BYTES;
+}
+
 async function transcribe(audio: Uint8Array, options: TranscribeOptions, env: Env): Promise<Response> {
-    const maxBytes = Number(env.MAX_AUDIO_BYTES) || DEFAULT_MAX_AUDIO_BYTES;
+    const maxBytes = maxAudioBytes(env);
 
     if (audio.byteLength === 0) return json({ error: "The audio payload is empty." }, 400);
     if (audio.byteLength > maxBytes) {
@@ -236,6 +240,8 @@ export default {
             return json({
                 ok: true,
                 model: MODEL,
+                // Clients read this so their own upload caps follow MAX_AUDIO_BYTES instead of guessing.
+                maxAudioBytes: maxAudioBytes(env),
                 routes: {
                     "POST /": "transcribe audio: raw bytes, or JSON { \"url\": \"https://cdn.discordapp.com/...\" }",
                     "POST /translate": "translate text with Kagi: JSON { \"text\": \"...\", \"from\": \"auto\", \"to\": \"en\" }"

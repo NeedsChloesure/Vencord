@@ -82,7 +82,8 @@ optional bearer token.
   decodes the video's audio track (`OfflineAudioContext.decodeAudioData`, which also resamples to
   Whisper's 16 kHz), wraps it in a WAV and posts it to the Worker's raw-bytes route. No ffmpeg.wasm
   and no new dependency. The WAV is 32 KB per second, so long videos are refused past the Worker's
-  `MAX_AUDIO_BYTES`.
+  `MAX_AUDIO_BYTES` — which the client reads from the Worker's `GET /` payload, so the two limits
+  cannot drift apart.
 
 - The worker also exposes `POST /translate`, which proxies text translation through a Kagi session
   and backs the translate plugin's "Kagi — via your own Worker" provider.
