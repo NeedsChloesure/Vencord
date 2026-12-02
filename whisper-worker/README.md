@@ -3,6 +3,9 @@
 A standalone Cloudflare Worker that transcribes audio with Cloudflare Workers AI
 (`@cf/openai/whisper-large-v3-turbo`, "Whisper Large").
 
+It only accepts audio. Video is decoded by the client (the VoiceTranscriber plugin extracts the
+audio track and posts a WAV), because a Worker has no practical way to demux a container.
+
 It is deliberately self-contained: it has no dependency on Vencord, its services, or this
 repository's build system. Deploy it to your own Cloudflare account and point the
 `VoiceTranscriber` plugin at it.
@@ -55,7 +58,8 @@ Tokens expire eventually; if translations start failing with HTTP 401, put a fre
 
 - `Content-Type: application/json` with `{ "url": "https://cdn.discordapp.com/attachments/..." }`
   plus optional `"task"` (`transcribe` | `translate`) and `"language"` fields, or
-- raw audio bytes with any other content type (e.g. `audio/ogg`).
+- raw audio bytes with any other content type (e.g. `audio/ogg`). Video attachments arrive this way
+  as an `audio/wav` payload that the client extracted.
 
 Optional `language` and `task` query parameters work for both forms.
 

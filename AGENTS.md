@@ -71,11 +71,18 @@ Things worth knowing before touching it:
 
 ### VoiceTranscriber (new plugin) and `whisper-worker/`
 
-`src/plugins/voiceTranscriber/` transcribes voice messages and audio attachments in place using
-Cloudflare Workers AI (`@cf/openai/whisper-large-v3-turbo`). The transcription runs in
+`src/plugins/voiceTranscriber/` transcribes voice messages and audio and video attachments in place
+using Cloudflare Workers AI (`@cf/openai/whisper-large-v3-turbo`). The transcription runs in
 `whisper-worker/`, a standalone Cloudflare Worker at the repository root that has no dependency on
 Vencord or this build system. The plugin talks to it over `fetch` with a configurable URL and
 optional bearer token.
+
+- Audio is transcribed by URL: the plugin sends the attachment URL and the Worker downloads it.
+  Video cannot work that way, because the Worker has no container demuxer, so the **client**
+  decodes the video's audio track (`OfflineAudioContext.decodeAudioData`, which also resamples to
+  Whisper's 16 kHz), wraps it in a WAV and posts it to the Worker's raw-bytes route. No ffmpeg.wasm
+  and no new dependency. The WAV is 32 KB per second, so long videos are refused past the Worker's
+  `MAX_AUDIO_BYTES`.
 
 - The worker also exposes `POST /translate`, which proxies text translation through a Kagi session
   and backs the translate plugin's "Kagi — via your own Worker" provider.

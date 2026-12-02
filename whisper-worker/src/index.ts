@@ -1,4 +1,10 @@
 /*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
  * Standalone Cloudflare Worker that turns audio into text with Cloudflare Workers AI.
  *
  * It intentionally does NOT depend on any of the Vencord services in this repository;

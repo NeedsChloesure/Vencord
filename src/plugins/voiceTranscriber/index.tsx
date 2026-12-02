@@ -56,6 +56,11 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Also offer transcription on regular audio attachments, not just voice messages.",
         default: true
+    },
+    showOnVideo: {
+        type: OptionType.BOOLEAN,
+        description: "Also offer transcription on video attachments. The audio track is extracted in the client before it is sent.",
+        default: true
     }
 });
 
@@ -63,6 +68,8 @@ interface Transcript {
     status: "loading" | "done" | "error";
     text?: string;
     error?: string;
+    /** Shown instead of "Transcribing..." while the video's audio track is being extracted */
+    label?: string;
     /** Only set once the user asked the Translate plugin for a translation of the text */
     translation?: { status: "loading"; } | { status: "done"; value: Translation; };
 }
@@ -114,17 +121,90 @@ function isAudioAttachment(attachment: MessageAttachment) {
     return /\.(ogg|oga|opus|mp3|m4a|aac|wav|flac|webm)$/i.test(attachment.filename);
 }
 
-function getAudioAttachment(message: Message, includeRegularAudio: boolean) {
+function isVideoAttachment(attachment: MessageAttachment) {
+    if (attachment.content_type?.startsWith("video/")) return true;
+    return /\.(mp4|m4v|webm|mov|mkv|avi|wmv|flv|ogv|3gp)$/i.test(attachment.filename);
+}
+
+interface Transcribable {
+    attachment: MessageAttachment;
+    video: boolean;
+}
+
+function getTranscribableAttachment(message: Message, includeRegularAudio: boolean, includeVideo: boolean): Transcribable | undefined {
     const attachments = message.attachments ?? [];
 
     if (message.hasFlag(MessageFlags.IS_VOICE_MESSAGE)) {
-        return attachments.find(a => a.content_type?.startsWith("audio/")) ?? attachments[0];
+        const attachment = attachments.find(a => a.content_type?.startsWith("audio/")) ?? attachments[0];
+        if (!attachment) return;
+        return { attachment, video: false };
     }
 
-    return includeRegularAudio ? attachments.find(isAudioAttachment) : undefined;
+    // Checked first: a .webm without a content_type is a clip, not an audio file.
+    const video = includeVideo && attachments.find(isVideoAttachment);
+    if (video) return { attachment: video, video: true };
+
+    const audio = includeRegularAudio && attachments.find(isAudioAttachment);
+    return audio ? { attachment: audio, video: false } : undefined;
 }
 
-async function transcribe(messageId: string, attachment: MessageAttachment) {
+const WHISPER_SAMPLE_RATE = 16000;
+// 16 bit mono PCM at 16 kHz is 32 KB per second, so this caps a video at roughly 13 minutes.
+const MAX_VIDEO_AUDIO_BYTES = 24 * 1024 * 1024;
+
+function writeAscii(view: DataView, offset: number, text: string) {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+}
+
+// Chromium already demuxes every container Discord serves, so decoding the file as audio is enough:
+// no ffmpeg.wasm, and the OfflineAudioContext resamples to the 16 kHz Whisper wants.
+async function extractAudioFromVideo(source: string): Promise<Blob> {
+    const res = await fetch(source);
+    if (!res.ok) throw new Error(`Failed to download the video (HTTP ${res.status}).`);
+
+    let buffer: AudioBuffer;
+    try {
+        buffer = await new OfflineAudioContext(1, 1, WHISPER_SAMPLE_RATE).decodeAudioData(await res.arrayBuffer());
+    } catch {
+        throw new Error("The video's audio track could not be decoded (unsupported container or codec).");
+    }
+
+    const { length, numberOfChannels, sampleRate } = buffer;
+    const samples = new Float32Array(length);
+    for (let channel = 0; channel < numberOfChannels; channel++) {
+        const data = buffer.getChannelData(channel);
+        for (let i = 0; i < length; i++) samples[i] += data[i] / numberOfChannels;
+    }
+
+    // Canonical 44 byte WAV header, followed by the 16 bit mono PCM samples.
+    const bytes = new Uint8Array(44 + length * 2);
+    const view = new DataView(bytes.buffer);
+    writeAscii(view, 0, "RIFF");
+    view.setUint32(4, 36 + length * 2, true);
+    writeAscii(view, 8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeAscii(view, 36, "data");
+    view.setUint32(40, length * 2, true);
+    for (let i = 0; i < length; i++) {
+        const sample = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(44 + i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
+
+    const blob = new Blob([bytes], { type: "audio/wav" });
+    if (blob.size > MAX_VIDEO_AUDIO_BYTES) {
+        throw new Error(`The video's audio track is ${(blob.size / 1024 / 1024).toFixed(1)} MB, more than the Worker's default limit of ${MAX_VIDEO_AUDIO_BYTES / 1024 / 1024} MB. Raise MAX_AUDIO_BYTES on the Worker to transcribe longer videos.`);
+    }
+
+    return blob;
+}
+
+async function transcribe(messageId: string, { attachment, video }: Transcribable) {
     const workerUrl = settings.store.workerUrl.trim().replace(/\/+$/, "");
     if (!workerUrl) {
         showToast({ text: "Set your Cloudflare Worker URL in the VoiceTranscriber plugin settings first.", variant: "critical" });
@@ -141,22 +221,35 @@ async function transcribe(messageId: string, attachment: MessageAttachment) {
         return;
     }
 
-    updateTranscript(messageId, { status: "loading" });
+    const { apiKey, task, language: languageSetting } = settings.store;
+    const language = languageSetting.trim();
+
+    updateTranscript(messageId, { status: "loading", label: video ? "Extracting audio..." : undefined });
 
     try {
-        const res = await fetch(workerUrl, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                ...(settings.store.apiKey ? { Authorization: `Bearer ${settings.store.apiKey}` } : {})
-            },
-            body: JSON.stringify({
-                url: source,
-                filename: attachment.filename,
-                task: settings.store.task,
-                language: settings.store.language.trim() || undefined
+        // The Worker only takes audio, so a video's track is demuxed and decoded here first.
+        const res = video
+            ? await fetch(`${workerUrl}?${new URLSearchParams({
+                task,
+                ...(language ? { language } : {})
+            })}`, {
+                method: "POST",
+                headers: { "Content-Type": "audio/wav", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+                body: await extractAudioFromVideo(source)
             })
-        });
+            : await fetch(workerUrl, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
+                },
+                body: JSON.stringify({
+                    url: source,
+                    filename: attachment.filename,
+                    task,
+                    language: language || undefined
+                })
+            });
 
         const data = await res.json().catch(() => null) as { text?: string; error?: string; } | null;
 
@@ -174,24 +267,24 @@ async function transcribe(messageId: string, attachment: MessageAttachment) {
 }
 
 function TranscriptionAccessory({ message }: { message: Message; }) {
-    const attachment = getAudioAttachment(message, settings.store.showOnAllAudio);
+    const target = getTranscribableAttachment(message, settings.store.showOnAllAudio, settings.store.showOnVideo);
     const transcript = useTranscript(message.id);
 
     useEffect(() => {
-        if (!attachment || !settings.store.autoTranscribe) return;
+        if (!target || !settings.store.autoTranscribe) return;
         // Already transcribed, loading, failed, or dismissed for this message.
         if (transcripts.has(message.id)) return;
 
-        void transcribe(message.id, attachment);
+        void transcribe(message.id, target);
     }, []);
 
-    if (!attachment) return null;
+    if (!target) return null;
 
     if (transcript?.status === "loading") {
         return (
             <div className={cl("accessory")}>
                 <Microphone width={16} height={16} className={cl("icon")} />
-                <span className={cl("status")}>Transcribing...</span>
+                <span className={cl("status")}>{transcript.label ?? "Transcribing..."}</span>
             </div>
         );
     }
@@ -200,7 +293,7 @@ function TranscriptionAccessory({ message }: { message: Message; }) {
         return (
             <div className={cl("accessory")}>
                 <span className={cl("error")}>Transcription failed: {transcript.error}</span>
-                <button className={cl("button")} onClick={() => void transcribe(message.id, attachment)}>Retry</button>
+                <button className={cl("button")} onClick={() => void transcribe(message.id, target)}>Retry</button>
                 <button className={cl("button")} onClick={() => updateTranscript(message.id)}>Dismiss</button>
             </div>
         );
@@ -243,7 +336,7 @@ function TranscriptionAccessory({ message }: { message: Message; }) {
 
     return (
         <div className={cl("accessory")}>
-            <button className={cl("button")} onClick={() => void transcribe(message.id, attachment)}>
+            <button className={cl("button")} onClick={() => void transcribe(message.id, target)}>
                 <Microphone width={16} height={16} className={cl("icon")} />
                 Transcribe
             </button>
@@ -255,27 +348,27 @@ const messageContextMenuPatch: NavContextMenuPatchCallback = (children, { messag
     if (!message) return;
 
     const isVoiceMessage = message.hasFlag(MessageFlags.IS_VOICE_MESSAGE);
-    const attachment = getAudioAttachment(message, settings.store.showOnAllAudio);
-    if (!attachment) return;
+    const target = getTranscribableAttachment(message, settings.store.showOnAllAudio, settings.store.showOnVideo);
+    if (!target) return;
 
     const group = findGroupChildrenByChildId(["copy-text", "copy-link"], children) ?? children;
 
     group.push(
         <Menu.MenuItem
             id="vc-transcribe-audio"
-            label={isVoiceMessage ? "Transcribe Voice Message" : "Transcribe Audio"}
+            label={target.video ? "Transcribe Video" : isVoiceMessage ? "Transcribe Voice Message" : "Transcribe Audio"}
             leadingAccessory={{ type: "icon", icon: Microphone }}
-            action={() => void transcribe(message.id, attachment)}
+            action={() => void transcribe(message.id, target)}
         />
     );
 };
 
 export default definePlugin({
     name: "VoiceTranscriber",
-    description: "Transcribes voice messages and audio attachments inline with your own Cloudflare Workers AI Whisper Large worker.",
+    description: "Transcribes voice messages and audio or video attachments inline with your own Cloudflare Workers AI Whisper Large worker.",
     tags: ["Voice", "Utility"],
     authors: [Devs.localAuthor],
-    searchTerms: ["Whisper", "speech to text", "speech recognition", "transcription", "Cloudflare"],
+    searchTerms: ["Whisper", "speech to text", "speech recognition", "transcription", "video", "Cloudflare"],
     settings,
 
     contextMenus: {
@@ -287,13 +380,13 @@ export default definePlugin({
     messagePopoverButton: {
         icon: Microphone,
         render(message) {
-            const attachment = getAudioAttachment(message, settings.store.showOnAllAudio);
-            if (!attachment) return null;
+            const target = getTranscribableAttachment(message, settings.store.showOnAllAudio, settings.store.showOnVideo);
+            if (!target) return null;
 
             return {
                 label: transcripts.has(message.id) ? "Transcribe Again" : "Transcribe",
                 icon: Microphone,
-                onClick: () => void transcribe(message.id, attachment)
+                onClick: () => void transcribe(message.id, target)
             };
         }
     }
