@@ -86,9 +86,17 @@ export function removeMessagePopoverButton(identifier: string) {
     MessagePopoverButtonMap.delete(identifier);
 }
 
-function VencordPopoverButtons(props: { Component: React.ComponentType<MessagePopoverButtonItem>, message: Message; }) {
-    const { Component, message } = props;
+interface PopoverProps {
+    Component: ComponentType<MessagePopoverButtonItem>;
+    message: Message;
+}
 
+function PopoverButton({ Component, message, render }: PopoverProps & { render: MessagePopoverButtonFactory; }) {
+    const item = render(message);
+    return item && <Component {...item} />;
+}
+
+function VencordPopoverButtons({ Component, message }: PopoverProps) {
     const { messagePopoverButtons } = useSettings(["uiElements.messagePopoverButtons.*"]).uiElements;
 
     const policies = Array.from(messagePopoverPolicies.entries()).flatMap(([key, policy]) => {
@@ -104,22 +112,11 @@ function VencordPopoverButtons(props: { Component: React.ComponentType<MessagePo
     const elements = Array.from(MessagePopoverButtonMap.entries())
         .filter(([key]) => messagePopoverButtons[key]?.enabled !== false)
         .filter(([key]) => policies.every(policy => policy.allowedButtons.includes(key)))
-        .map(([key, { render }]) => {
-            try {
-                // FIXME: this should use proper React to ensure hooks work
-                const item = render(message);
-                if (!item) return null;
-
-                return (
-                    <ErrorBoundary noop key={key}>
-                        <Component {...item} />
-                    </ErrorBoundary>
-                );
-            } catch (err) {
-                logger.error(`[${key}]`, err);
-                return null;
-            }
-        });
+        .map(([key, { render }]) => (
+            <ErrorBoundary key={key} noop message={`Failed to render message popover button ${key}`}>
+                <PopoverButton Component={Component} message={message} render={render} />
+            </ErrorBoundary>
+        ));
 
     return <>{policies.map((policy, i) => policy.markerClassName && <span key={i} className={policy.markerClassName} hidden />)}{elements}</>;
 }
