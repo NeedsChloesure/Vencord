@@ -101,12 +101,7 @@ function errorMessage(error: unknown): string {
 }
 
 function toBase64(bytes: Uint8Array): string {
-    //let binary = "";
-    // Chunked to avoid blowing the argument limit of String.fromCharCode.
-    // const chunkSize = 0x8000;
-    // for (let i = 0; i < bytes.length; i += chunkSize) {
-    //     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    // }
+    // Workers has Uint8Array.toBase64().
     return bytes.toBase64();
 }
 
